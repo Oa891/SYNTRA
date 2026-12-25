@@ -1,0 +1,106 @@
+
+/* =========================================
+   SYNTRA - Theme System
+   ========================================= */
+
+:root {
+  color-scheme: dark;
+
+  --bg-primary: #070b16;
+  --bg-secondary: #0c1222;
+  --bg-tertiary: #111b30;
+
+  --surface: rgba(17, 27, 48, 0.82);
+  --surface-solid: #111b30;
+  --surface-hover: #182640;
+
+  --text-primary: #f2f6ff;
+  --text-secondary: #a4b2c9;
+  --text-muted: #71819d;
+
+  --accent: #45c9ff;
+  --accent-strong: #149fe5;
+  --accent-soft: rgba(69, 201, 255, 0.13);
+
+  --success: #35d6a0;
+  --warning: #ffbd59;
+  --danger: #ff647c;
+
+  --border: rgba(151, 180, 220, 0.15);
+  --shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+
+  --header-bg: rgba(7, 11, 22, 0.82);
+  --card-gradient:
+    linear-gradient(
+      145deg,
+      rgba(24, 42, 69, 0.9),
+      rgba(11, 18, 34, 0.96)
+    );
+
+  --radius-small: 10px;
+  --radius-medium: 18px;
+  --radius-large: 28px;
+
+  --transition-fast: 180ms ease;
+  --transition-normal: 300ms ease;
+}
+
+/* LIGHT THEME */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-primary: #f3f7fc;
+  --bg-secondary: #eaf0f8;
+  --bg-tertiary: #ffffff;
+
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #ffffff;
+  --surface-hover: #e9f3fc;
+
+  --text-primary: #101b2d;
+  --text-secondary: #52637b;
+  --text-muted: #7c8ca3;
+
+  --accent: #078dce;
+  --accent-strong: #0879b5;
+  --accent-soft: rgba(7, 141, 206, 0.1);
+
+  --success: #078e68;
+  --warning: #b8790b;
+  --danger: #d83d58;
+
+  --border: rgba(28, 58, 95, 0.13);
+  --shadow: 0 20px 60px rgba(28, 58, 95, 0.1);
+
+  --header-bg: rgba(243, 247, 252, 0.86);
+  --card-gradient:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.98),
+      rgba(232, 241, 251, 0.96)
+    );
+}
+
+/* GLOBAL THEME BEHAVIOR */
+
+html {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  transition:
+    background-color var(--transition-normal),
+    color var(--transition-normal);
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  transition:
+    background-color var(--transition-normal),
+    color var(--transition-normal);
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
