@@ -1,6 +1,7 @@
 
 /* =========================================
    SYNTRA - Main Application Engine
+   Advanced Animated Background Edition
    ========================================= */
 
 (() => {
@@ -41,7 +42,276 @@
   const getField = (id) =>
     CONFIG.fields.find((field) => field.id === id);
 
-  /* ---------- Navigation ---------- */
+  /* =========================================
+     ANIMATED PARTICLE BACKGROUND
+     ========================================= */
+
+  function startParticleBackground() {
+    if (document.getElementById("syntra-particle-canvas")) {
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.id = "syntra-particle-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+
+    canvas.style.cssText = `
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      display: block;
+    `;
+
+    document.body.insertBefore(canvas, document.body.firstChild);
+
+    const ctx = canvas.getContext("2d", {
+      alpha: true
+    });
+
+    if (!ctx) {
+      canvas.remove();
+      return;
+    }
+
+    const field = isFieldPage ? getField(currentField) : null;
+
+    const mainColor = field?.color || "#36c8ff";
+
+    function getRGB(hex) {
+      let value = String(hex).replace("#", "").trim();
+
+      if (/^[0-9a-f]{3}$/i.test(value)) {
+        value = value.split("").map(x => x + x).join("");
+      }
+
+      if (!/^[0-9a-f]{6}$/i.test(value)) {
+        return { r: 54, g: 200, b: 255 };
+      }
+
+      return {
+        r: parseInt(value.slice(0, 2), 16),
+        g: parseInt(value.slice(2, 4), 16),
+        b: parseInt(value.slice(4, 6), 16)
+      };
+    }
+
+    const primary = getRGB(mainColor);
+    const secondary = { r: 145, g: 105, b: 255 };
+    const cyan = { r: 80, g: 225, b: 255 };
+
+    let width = 0;
+    let height = 0;
+    let particles = [];
+    let animationId = null;
+    let lastFrame = 0;
+
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    );
+
+    const mobile = window.matchMedia("(max-width: 650px)");
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+      width = window.innerWidth;
+      height = window.innerHeight;
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      createParticles();
+
+      if (reduceMotion.matches) {
+        drawBackground();
+      }
+    }
+
+    function createParticles() {
+      const area = width * height;
+
+      const maxParticles = mobile.matches ? 42 : 75;
+      const minParticles = mobile.matches ? 20 : 30;
+
+      const count = Math.max(
+        minParticles,
+        Math.min(maxParticles, Math.floor(area / 14000))
+      );
+
+      particles = [];
+
+      for (let i = 0; i < count; i++) {
+        const colorType = Math.random();
+
+        let color = primary;
+
+        if (colorType > 0.72) {
+          color = secondary;
+        } else if (colorType > 0.45) {
+          color = cyan;
+        }
+
+        particles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+
+          vx: (Math.random() - 0.5) * 0.35,
+          vy: (Math.random() - 0.5) * 0.35,
+
+          radius: Math.random() * 2 + 1,
+
+          alpha: Math.random() * 0.5 + 0.2,
+
+          color
+        });
+      }
+    }
+
+    function drawBackground() {
+      ctx.clearRect(0, 0, width, height);
+
+      const connectionDistance = mobile.matches ? 95 : 125;
+      const connectionDistanceSquared =
+        connectionDistance * connectionDistance;
+
+      /* Draw moving particles */
+
+      for (const particle of particles) {
+        const { x, y, radius, alpha, color } = particle;
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+
+        ctx.fillStyle =
+          `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha})`;
+
+        ctx.fill();
+      }
+
+      /* Draw connections between nearby particles */
+
+      for (let i = 0; i < particles.length; i++) {
+        const a = particles[i];
+
+        for (let j = i + 1; j < particles.length; j++) {
+          const b = particles[j];
+
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+
+          const distanceSquared = dx * dx + dy * dy;
+
+          if (distanceSquared < connectionDistanceSquared) {
+            const distance = Math.sqrt(distanceSquared);
+            const opacity = (1 - distance / connectionDistance) * 0.16;
+
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+
+            ctx.strokeStyle =
+              `rgba(${primary.r}, ${primary.g}, ${primary.b}, ${opacity})`;
+
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    function updateParticles() {
+      for (const particle of particles) {
+        particle.x += particle.vx;
+        particle.y += particle.vy;
+
+        if (particle.x < -10) particle.x = width + 10;
+        if (particle.x > width + 10) particle.x = -10;
+
+        if (particle.y < -10) particle.y = height + 10;
+        if (particle.y > height + 10) particle.y = -10;
+      }
+    }
+
+    function animate(timestamp) {
+      if (document.hidden || reduceMotion.matches) {
+        animationId = null;
+        return;
+      }
+
+      if (timestamp - lastFrame < 32) {
+        animationId = requestAnimationFrame(animate);
+        return;
+      }
+
+      lastFrame = timestamp;
+
+      updateParticles();
+      drawBackground();
+
+      animationId = requestAnimationFrame(animate);
+    }
+
+    function startAnimation() {
+      if (
+        reduceMotion.matches ||
+        document.hidden ||
+        animationId !== null
+      ) {
+        return;
+      }
+
+      lastFrame = 0;
+      animationId = requestAnimationFrame(animate);
+    }
+
+    function stopAnimation() {
+      if (animationId !== null) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        stopAnimation();
+      } else {
+        startAnimation();
+      }
+    });
+
+    if (reduceMotion.addEventListener) {
+      reduceMotion.addEventListener("change", () => {
+        stopAnimation();
+
+        if (reduceMotion.matches) {
+          drawBackground();
+        } else {
+          startAnimation();
+        }
+      });
+    }
+
+    window.addEventListener("resize", resizeCanvas, {
+      passive: true
+    });
+
+    resizeCanvas();
+
+    if (reduceMotion.matches) {
+      drawBackground();
+    } else {
+      startAnimation();
+    }
+  }
+
+  /* =========================================
+     NAVIGATION
+     ========================================= */
 
   function renderNavigation() {
     const items = CONFIG.navigation.map((item) => `
@@ -71,7 +341,9 @@
     `;
   }
 
-  /* ---------- Field Cards ---------- */
+  /* =========================================
+     FIELD CARDS
+     ========================================= */
 
   function renderFieldCard(field) {
     return `
@@ -117,7 +389,9 @@
     `;
   }
 
-  /* ---------- Home Page ---------- */
+  /* =========================================
+     HOME PAGE
+     ========================================= */
 
   function renderHome() {
     return `
@@ -163,7 +437,9 @@
     `;
   }
 
-  /* ---------- Learning Page ---------- */
+  /* =========================================
+     LEARNING PAGE
+     ========================================= */
 
   function renderLearning() {
     return `
@@ -179,7 +455,9 @@
     `;
   }
 
-  /* ---------- Individual Field Page ---------- */
+  /* =========================================
+     INDIVIDUAL FIELD PAGE
+     ========================================= */
 
   function renderFieldPage() {
     const field = getField(currentField);
@@ -260,7 +538,9 @@
     `;
   }
 
-  /* ---------- Dashboard ---------- */
+  /* =========================================
+     DASHBOARD
+     ========================================= */
 
   function renderDashboard() {
     const progress = STORAGE.getProgress();
@@ -298,7 +578,9 @@
     `;
   }
 
-  /* ---------- Career Guide ---------- */
+  /* =========================================
+     CAREER GUIDE
+     ========================================= */
 
   function renderCareerGuide() {
     return `
@@ -317,7 +599,9 @@
     `;
   }
 
-  /* ---------- Other Pages ---------- */
+  /* =========================================
+     OTHER PAGES
+     ========================================= */
 
   const pageInfo = {
     games: {
@@ -368,7 +652,9 @@
     `;
   }
 
-  /* ---------- Footer ---------- */
+  /* =========================================
+     FOOTER
+     ========================================= */
 
   function renderFooter() {
     return `
@@ -380,7 +666,9 @@
     `;
   }
 
-  /* ---------- Theme ---------- */
+  /* =========================================
+     THEME
+     ========================================= */
 
   function applyTheme() {
     const settings = STORAGE.getSettings();
@@ -389,7 +677,9 @@
     document.documentElement.dataset.theme = theme;
   }
 
-  /* ---------- Application Start ---------- */
+  /* =========================================
+     PAGE ROUTER
+     ========================================= */
 
   function renderPage() {
     switch (currentPage) {
@@ -413,6 +703,10 @@
     }
   }
 
+  /* =========================================
+     APPLICATION START
+     ========================================= */
+
   function start() {
     applyTheme();
 
@@ -422,7 +716,10 @@
       ${renderFooter()}
     `;
 
+    startParticleBackground();
+
     console.log("SYNTRA initialized successfully.");
+    console.log("Animated particle background activated.");
   }
 
   start();
