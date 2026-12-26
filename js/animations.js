@@ -1,7 +1,7 @@
 
 /* =========================================
    SYNTRA - Advanced Animation Engine
-   Version: 1.0.0
+   Version: 2.0.0
    ========================================= */
 
 (() => {
@@ -9,36 +9,45 @@
 
   const CANVAS_ID = "syntra-particle-canvas";
 
+  const CONFIG = {
+    minParticles: 18,
+    maxParticles: 52,
+    areaPerParticle: 22000,
+
+    maxConnectionDistance: 125,
+
+    particleSpeed: 0.32,
+    minRadius: 0.7,
+    maxRadius: 2,
+
+    connectionOpacity: 0.2,
+    maxPixelRatio: 1.25,
+
+    frameRate: 30
+  };
+
   let canvas = null;
   let ctx = null;
 
   let particles = [];
-  let animationId = null;
 
   let width = 0;
   let height = 0;
   let pixelRatio = 1;
 
   let primaryColor = "#19cfff";
-  let initialized = false;
 
+  let initialized = false;
   let reducedMotion = false;
+
+  let animationId = null;
+  let lastFrameTime = 0;
+
   let mediaQuery = null;
 
   let resizeHandler = null;
   let visibilityHandler = null;
   let motionHandler = null;
-
-  const CONFIG = {
-    minParticles: 20,
-    maxParticles: 65,
-    areaPerParticle: 18000,
-    maxConnectionDistance: 125,
-    particleSpeed: 0.35,
-    minRadius: 0.7,
-    maxRadius: 2.2,
-    connectionOpacity: 0.22
-  };
 
   /* ---------- Color ---------- */
 
@@ -47,11 +56,24 @@
       item => item.id === fieldId
     );
 
-    if (field?.color) {
-      return field.color;
+    return field?.color || "#19cfff";
+  }
+
+  function setColor(color) {
+    if (
+      typeof color !== "string" ||
+      !color.trim()
+    ) {
+      return false;
     }
 
-    return "#19cfff";
+    primaryColor = color.trim();
+
+    if (initialized) {
+      draw();
+    }
+
+    return true;
   }
 
   /* ---------- Canvas ---------- */
@@ -59,9 +81,25 @@
   function createCanvas() {
     if (canvas) return true;
 
+    const existingCanvas =
+      document.getElementById(CANVAS_ID);
+
+    if (existingCanvas) {
+      console.error(
+        "SYNTRA Animations: Canvas ID already exists. Remove the duplicate canvas before initialization."
+      );
+
+      return false;
+    }
+
     canvas = document.createElement("canvas");
+
     canvas.id = CANVAS_ID;
-    canvas.setAttribute("aria-hidden", "true");
+
+    canvas.setAttribute(
+      "aria-hidden",
+      "true"
+    );
 
     Object.assign(canvas.style, {
       position: "fixed",
@@ -80,6 +118,7 @@
 
     if (!ctx) {
       canvas.remove();
+
       canvas = null;
 
       console.error(
@@ -95,22 +134,24 @@
   /* ---------- Particle Creation ---------- */
 
   function createParticle() {
+    const angle = Math.random() * Math.PI * 2;
+
+    const speed =
+      Math.random() * CONFIG.particleSpeed;
+
     return {
       x: Math.random() * width,
       y: Math.random() * height,
 
-      vx: (Math.random() - 0.5) *
-        CONFIG.particleSpeed,
-
-      vy: (Math.random() - 0.5) *
-        CONFIG.particleSpeed,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
 
       radius:
+        CONFIG.minRadius +
         Math.random() *
-        (CONFIG.maxRadius - CONFIG.minRadius) +
-        CONFIG.minRadius,
+        (CONFIG.maxRadius - CONFIG.minRadius),
 
-      alpha: Math.random() * 0.5 + 0.25
+      alpha: 0.25 + Math.random() * 0.4
     };
   }
 
@@ -123,7 +164,9 @@
       CONFIG.minParticles,
       Math.min(
         CONFIG.maxParticles,
-        Math.floor(area / CONFIG.areaPerParticle)
+        Math.floor(
+          area / CONFIG.areaPerParticle
+        )
       )
     );
 
@@ -132,7 +175,7 @@
     }
   }
 
-  /* ---------- Canvas Resize ---------- */
+  /* ---------- Resize ---------- */
 
   function resizeCanvas() {
     if (!canvas || !ctx) return;
@@ -142,11 +185,16 @@
 
     pixelRatio = Math.min(
       window.devicePixelRatio || 1,
-      1.5
+      CONFIG.maxPixelRatio
     );
 
-    canvas.width = Math.floor(width * pixelRatio);
-    canvas.height = Math.floor(height * pixelRatio);
+    canvas.width = Math.floor(
+      width * pixelRatio
+    );
+
+    canvas.height = Math.floor(
+      height * pixelRatio
+    );
 
     ctx.setTransform(
       pixelRatio,
@@ -158,6 +206,7 @@
     );
 
     createParticles();
+
     draw();
   }
 
@@ -169,11 +218,17 @@
     particle.x += particle.vx;
     particle.y += particle.vy;
 
-    if (particle.x < 0 || particle.x > width) {
+    if (
+      particle.x < 0 ||
+      particle.x > width
+    ) {
       particle.vx *= -1;
     }
 
-    if (particle.y < 0 || particle.y > height) {
+    if (
+      particle.y < 0 ||
+      particle.y > height
+    ) {
       particle.vy *= -1;
     }
 
@@ -188,38 +243,58 @@
     );
   }
 
-  /* ---------- Connection Lines ---------- */
+  /* ---------- Connections ---------- */
 
   function drawConnections() {
-    for (let i = 0; i < particles.length; i++) {
+    if (particles.length < 2) return;
+
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = primaryColor;
+
+    for (
+      let i = 0;
+      i < particles.length;
+      i++
+    ) {
       const first = particles[i];
 
-      for (let j = i + 1; j < particles.length; j++) {
+      for (
+        let j = i + 1;
+        j < particles.length;
+        j++
+      ) {
         const second = particles[j];
 
         const dx = first.x - second.x;
         const dy = first.y - second.y;
 
-        const distance = Math.sqrt(
-          dx * dx + dy * dy
-        );
+        const distanceSquared =
+          dx * dx + dy * dy;
 
-        if (distance >= CONFIG.maxConnectionDistance) {
+        const maxDistanceSquared =
+          CONFIG.maxConnectionDistance *
+          CONFIG.maxConnectionDistance;
+
+        if (
+          distanceSquared >= maxDistanceSquared
+        ) {
           continue;
         }
+
+        const distance = Math.sqrt(
+          distanceSquared
+        );
 
         const opacity =
           (1 - distance / CONFIG.maxConnectionDistance) *
           CONFIG.connectionOpacity;
 
+        ctx.globalAlpha = opacity;
+
         ctx.beginPath();
 
         ctx.moveTo(first.x, first.y);
         ctx.lineTo(second.x, second.y);
-
-        ctx.strokeStyle = primaryColor;
-        ctx.globalAlpha = opacity;
-        ctx.lineWidth = 0.7;
 
         ctx.stroke();
       }
@@ -228,10 +303,14 @@
     ctx.globalAlpha = 1;
   }
 
-  /* ---------- Particle Rendering ---------- */
+  /* ---------- Particles ---------- */
 
   function drawParticles() {
+    ctx.fillStyle = primaryColor;
+
     for (const particle of particles) {
+      ctx.globalAlpha = particle.alpha;
+
       ctx.beginPath();
 
       ctx.arc(
@@ -242,21 +321,23 @@
         Math.PI * 2
       );
 
-      ctx.fillStyle = primaryColor;
-      ctx.globalAlpha = particle.alpha;
-
       ctx.fill();
     }
 
     ctx.globalAlpha = 1;
   }
 
-  /* ---------- Main Drawing ---------- */
+  /* ---------- Draw ---------- */
 
   function draw() {
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(
+      0,
+      0,
+      width,
+      height
+    );
 
     for (const particle of particles) {
       updateParticle(particle);
@@ -270,7 +351,7 @@
 
   /* ---------- Animation Loop ---------- */
 
-  function animate() {
+  function animate(timestamp) {
     animationId = null;
 
     if (
@@ -281,9 +362,25 @@
       return;
     }
 
+    const frameInterval =
+      1000 / CONFIG.frameRate;
+
+    if (
+      timestamp - lastFrameTime <
+      frameInterval
+    ) {
+      animationId =
+        requestAnimationFrame(animate);
+
+      return;
+    }
+
+    lastFrameTime = timestamp;
+
     draw();
 
-    animationId = requestAnimationFrame(animate);
+    animationId =
+      requestAnimationFrame(animate);
   }
 
   function startAnimation() {
@@ -296,14 +393,18 @@
       return;
     }
 
-    animationId = requestAnimationFrame(animate);
+    lastFrameTime = 0;
+
+    animationId =
+      requestAnimationFrame(animate);
   }
 
   function stopAnimation() {
-    if (animationId !== null) {
-      cancelAnimationFrame(animationId);
-      animationId = null;
-    }
+    if (animationId === null) return;
+
+    cancelAnimationFrame(animationId);
+
+    animationId = null;
   }
 
   /* ---------- Reduced Motion ---------- */
@@ -313,9 +414,9 @@
 
     stopAnimation();
 
-    if (reducedMotion) {
-      draw();
-    } else {
+    draw();
+
+    if (!reducedMotion) {
       startAnimation();
     }
   }
@@ -325,10 +426,11 @@
   function handleVisibilityChange() {
     if (document.hidden) {
       stopAnimation();
-    } else {
-      draw();
-      startAnimation();
+      return;
     }
+
+    draw();
+    startAnimation();
   }
 
   /* ---------- Initialization ---------- */
@@ -336,10 +438,17 @@
   function init(options = {}) {
     if (initialized) return;
 
-    const config = options.config || window.SYNTRA_CONFIG;
-    const fieldId = options.currentField || "";
+    const config =
+      options.config || window.SYNTRA_CONFIG;
 
-    primaryColor = getColor(config, fieldId);
+    const fieldId =
+      options.currentField ||
+      document.body.dataset.field ||
+      "";
+
+    primaryColor =
+      options.color ||
+      getColor(config, fieldId);
 
     if (!createCanvas()) return;
 
@@ -352,7 +461,10 @@
     reducedMotion = mediaQuery.matches;
 
     resizeHandler = resizeCanvas;
-    visibilityHandler = handleVisibilityChange;
+
+    visibilityHandler =
+      handleVisibilityChange;
+
     motionHandler = handleMotionChange;
 
     window.addEventListener(
@@ -386,6 +498,19 @@
     );
   }
 
+  /* ---------- Field Color ---------- */
+
+  function setField(fieldId) {
+    const config = window.SYNTRA_CONFIG;
+
+    const color = getColor(
+      config,
+      fieldId
+    );
+
+    return setColor(color);
+  }
+
   /* ---------- Cleanup ---------- */
 
   function destroy() {
@@ -409,19 +534,25 @@
         motionHandler
       );
     } else {
-      mediaQuery?.removeListener(motionHandler);
+      mediaQuery?.removeListener(
+        motionHandler
+      );
     }
 
     canvas?.remove();
 
     canvas = null;
     ctx = null;
+
     particles = [];
 
+    mediaQuery = null;
+
     initialized = false;
+    reducedMotion = false;
 
     console.log(
-      "SYNTRA: Animation engine stopped."
+      "SYNTRA: Animation engine destroyed."
     );
   }
 
@@ -430,8 +561,12 @@
   window.SYNTRA_ANIMATIONS = {
     init,
     destroy,
+
     start: startAnimation,
-    stop: stopAnimation
+    stop: stopAnimation,
+
+    setColor,
+    setField
   };
 
 })();
