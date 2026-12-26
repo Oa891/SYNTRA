@@ -1,13 +1,19 @@
 
 /* =========================================
-   SYNTRA - Accessibility Engine
-   Version: 1.0.0
+   SYNTRA - Advanced Accessibility Engine
+   Version: 2.0.0
    ========================================= */
 
 (() => {
   "use strict";
 
   const STORAGE_KEY = "syntra_accessibility";
+
+  const LIMITS = {
+    minFontScale: 0.85,
+    maxFontScale: 1.5,
+    fontStep: 0.1
+  };
 
   const DEFAULTS = {
     fontScale: 1,
@@ -19,21 +25,68 @@
   const AccessibilityEngine = {
     initialized: false,
     settings: { ...DEFAULTS },
+    listeners: [],
+
+    /* ---------- Validation ---------- */
+
+    normalizeSettings(saved = {}) {
+      const fontScale = Number(saved.fontScale);
+
+      return {
+        fontScale: Number.isFinite(fontScale)
+          ? this.clamp(
+              fontScale,
+              LIMITS.minFontScale,
+              LIMITS.maxFontScale
+            )
+          : DEFAULTS.fontScale,
+
+        reducedMotion:
+          typeof saved.reducedMotion === "boolean"
+            ? saved.reducedMotion
+            : DEFAULTS.reducedMotion,
+
+        highContrast:
+          typeof saved.highContrast === "boolean"
+            ? saved.highContrast
+            : DEFAULTS.highContrast,
+
+        readableFont:
+          typeof saved.readableFont === "boolean"
+            ? saved.readableFont
+            : DEFAULTS.readableFont
+      };
+    },
+
+    clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    },
+
+    /* ---------- Load ---------- */
 
     load() {
       try {
-        const saved = JSON.parse(
-          localStorage.getItem(STORAGE_KEY) || "{}"
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const saved = raw ? JSON.parse(raw) : {};
+
+        this.settings = this.normalizeSettings(
+          saved && typeof saved === "object"
+            ? saved
+            : {}
+        );
+      } catch (error) {
+        console.error(
+          "SYNTRA Accessibility: Load failed.",
+          error
         );
 
-        this.settings = {
-          ...DEFAULTS,
-          ...saved
-        };
-      } catch (error) {
         this.settings = { ...DEFAULTS };
       }
+
+      return { ...this.settings };
     },
+
+    /* ---------- Save ---------- */
 
     save() {
       try {
@@ -41,58 +94,94 @@
           STORAGE_KEY,
           JSON.stringify(this.settings)
         );
+
+        return true;
       } catch (error) {
         console.error(
           "SYNTRA Accessibility: Save failed.",
           error
         );
+
+        return false;
       }
     },
+
+    /* ---------- Apply Settings ---------- */
 
     apply() {
       const root = document.documentElement;
 
       root.style.setProperty(
         "--accessibility-font-scale",
-        this.settings.fontScale
+        String(this.settings.fontScale)
       );
 
-      root.dataset.reducedMotion =
-        String(this.settings.reducedMotion);
+      root.dataset.reducedMotion = String(
+        this.settings.reducedMotion
+      );
 
-      root.dataset.highContrast =
-        String(this.settings.highContrast);
+      root.dataset.highContrast = String(
+        this.settings.highContrast
+      );
 
-      root.dataset.readableFont =
-        String(this.settings.readableFont);
+      root.dataset.readableFont = String(
+        this.settings.readableFont
+      );
 
       this.updateControls();
     },
 
-    setFontScale(value) {
-      const scale = Math.min(
-        1.5,
-        Math.max(0.85, Number(value) || 1)
-      );
+    /* ---------- Update Helper ---------- */
 
-      this.settings.fontScale = scale;
+    update() {
+      this.settings = this.normalizeSettings(
+        this.settings
+      );
 
       this.apply();
       this.save();
       this.emitUpdate();
+
+      return { ...this.settings };
+    },
+
+    /* ---------- Font Scale ---------- */
+
+    setFontScale(value) {
+      const number = Number(value);
+
+      if (!Number.isFinite(number)) {
+        return false;
+      }
+
+      this.settings.fontScale = this.clamp(
+        number,
+        LIMITS.minFontScale,
+        LIMITS.maxFontScale
+      );
+
+      this.settings.fontScale = Number(
+        this.settings.fontScale.toFixed(2)
+      );
+
+      this.update();
+
+      return true;
     },
 
     increaseFont() {
-      this.setFontScale(
-        this.settings.fontScale + 0.1
+      return this.setFontScale(
+        this.settings.fontScale + LIMITS.fontStep
       );
     },
 
     decreaseFont() {
-      this.setFontScale(
-        this.settings.fontScale - 0.1
+      return this.setFontScale(
+        this.settings.fontScale - LIMITS.fontStep
       );
     },
+
+    /* ---------- Reduced Motion ---------- */
 
     toggleReducedMotion(force) {
       this.settings.reducedMotion =
@@ -100,10 +189,12 @@
           ? force
           : !this.settings.reducedMotion;
 
-      this.apply();
-      this.save();
-      this.emitUpdate();
+      this.update();
+
+      return this.settings.reducedMotion;
     },
+
+    /* ---------- High Contrast ---------- */
 
     toggleHighContrast(force) {
       this.settings.highContrast =
@@ -111,10 +202,12 @@
           ? force
           : !this.settings.highContrast;
 
-      this.apply();
-      this.save();
-      this.emitUpdate();
+      this.update();
+
+      return this.settings.highContrast;
     },
+
+    /* ---------- Readable Font ---------- */
 
     toggleReadableFont(force) {
       this.settings.readableFont =
@@ -122,18 +215,22 @@
           ? force
           : !this.settings.readableFont;
 
-      this.apply();
-      this.save();
-      this.emitUpdate();
+      this.update();
+
+      return this.settings.readableFont;
     },
+
+    /* ---------- Reset ---------- */
 
     reset() {
       this.settings = { ...DEFAULTS };
 
-      this.apply();
-      this.save();
-      this.emitUpdate();
+      this.update();
+
+      return true;
     },
+
+    /* ---------- Update Controls ---------- */
 
     updateControls() {
       document.querySelectorAll(
@@ -144,12 +241,14 @@
 
         if (action === "increase-font") {
           control.disabled =
-            this.settings.fontScale >= 1.5;
+            this.settings.fontScale >=
+            LIMITS.maxFontScale;
         }
 
         if (action === "decrease-font") {
           control.disabled =
-            this.settings.fontScale <= 0.85;
+            this.settings.fontScale <=
+            LIMITS.minFontScale;
         }
       });
 
@@ -159,15 +258,51 @@
         const setting =
           control.dataset.accessibilityToggle;
 
-        if (setting in this.settings) {
+        if (
+          Object.prototype.hasOwnProperty.call(
+            this.settings,
+            setting
+          )
+        ) {
           control.checked = this.settings[setting];
         }
       });
+
+      document.querySelectorAll(
+        "[data-accessibility-font-scale]"
+      ).forEach(control => {
+        control.value = String(
+          this.settings.fontScale
+        );
+      });
+
+      document.querySelectorAll(
+        "[data-accessibility-font-value]"
+      ).forEach(element => {
+        element.textContent =
+          `${Math.round(
+            this.settings.fontScale * 100
+          )}%`;
+      });
     },
 
+    /* ---------- Event Helpers ---------- */
+
+    addListener(target, event, handler) {
+      target.addEventListener(event, handler);
+
+      this.listeners.push({
+        target,
+        event,
+        handler
+      });
+    },
+
+    /* ---------- Bind Events ---------- */
+
     bindEvents() {
-      document.addEventListener("click", event => {
-        const control = event.target.closest(
+      const clickHandler = event => {
+        const control = event.target.closest?.(
           "[data-accessibility-action]"
         );
 
@@ -176,65 +311,119 @@
         const action =
           control.dataset.accessibilityAction;
 
-        if (action === "increase-font") {
+        if (
+          action === "increase-font" &&
+          !control.disabled
+        ) {
           this.increaseFont();
         }
 
-        if (action === "decrease-font") {
+        if (
+          action === "decrease-font" &&
+          !control.disabled
+        ) {
           this.decreaseFont();
         }
 
         if (action === "reset") {
           this.reset();
         }
-      });
+      };
 
-      document.addEventListener("change", event => {
-        const control = event.target.closest(
-          "[data-accessibility-toggle]"
-        );
+      const changeHandler = event => {
+        const control = event.target;
 
         if (!control) return;
 
-        const setting =
-          control.dataset.accessibilityToggle;
+        if (
+          control.matches?.(
+            "[data-accessibility-toggle]"
+          )
+        ) {
+          const setting =
+            control.dataset.accessibilityToggle;
 
-        const actions = {
-          reducedMotion: () =>
-            this.toggleReducedMotion(control.checked),
+          const actions = {
+            reducedMotion: () =>
+              this.toggleReducedMotion(control.checked),
 
-          highContrast: () =>
-            this.toggleHighContrast(control.checked),
+            highContrast: () =>
+              this.toggleHighContrast(control.checked),
 
-          readableFont: () =>
-            this.toggleReadableFont(control.checked)
-        };
+            readableFont: () =>
+              this.toggleReadableFont(control.checked)
+          };
 
-        if (actions[setting]) {
-          actions[setting]();
+          if (actions[setting]) {
+            actions[setting]();
+          }
         }
-      });
-    },
 
-    emitUpdate() {
-      window.dispatchEvent(
-        new CustomEvent("syntra:accessibilitychange", {
-          detail: { ...this.settings }
-        })
+        if (
+          control.matches?.(
+            "[data-accessibility-font-scale]"
+          )
+        ) {
+          this.setFontScale(control.value);
+        }
+      };
+
+      this.addListener(
+        document,
+        "click",
+        clickHandler
+      );
+
+      this.addListener(
+        document,
+        "change",
+        changeHandler
       );
     },
 
+    /* ---------- Emit Update ---------- */
+
+    emitUpdate() {
+      window.dispatchEvent(
+        new CustomEvent(
+          "syntra:accessibilitychange",
+          {
+            detail: {
+              ...this.settings,
+              timestamp: Date.now()
+            }
+          }
+        )
+      );
+    },
+
+    /* ---------- Cleanup ---------- */
+
+    destroy() {
+      this.listeners.forEach(listener => {
+        listener.target.removeEventListener(
+          listener.event,
+          listener.handler
+        );
+      });
+
+      this.listeners = [];
+      this.initialized = false;
+    },
+
+    /* ---------- Initialization ---------- */
+
     init() {
       if (this.initialized) return;
-
-      this.initialized = true;
 
       this.load();
       this.apply();
       this.bindEvents();
 
+      this.initialized = true;
+
       console.log(
-        "SYNTRA: Accessibility engine initialized."
+        "SYNTRA: Advanced Accessibility Engine initialized."
       );
     }
   };
