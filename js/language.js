@@ -1,7 +1,7 @@
 
 /* =========================================
-   SYNTRA - Language Management Engine
-   Version: 1.0.0
+   SYNTRA - Advanced Language Engine
+   Version: 2.0.0
    ========================================= */
 
 (() => {
@@ -10,7 +10,9 @@
   const STORAGE = window.SYNTRA_STORAGE;
 
   if (!STORAGE) {
-    console.error("SYNTRA Language: Storage is missing.");
+    console.error(
+      "SYNTRA Language: Storage is missing."
+    );
     return;
   }
 
@@ -26,21 +28,38 @@
     }
   };
 
+  const ATTRIBUTE_MAP = {
+    "data-i18n-placeholder": "placeholder",
+    "data-i18n-title": "title",
+    "data-i18n-aria-label": "aria-label",
+    "data-i18n-alt": "alt",
+    "data-i18n-value": "value"
+  };
+
   const LanguageEngine = {
     currentLanguage: "ar",
     initialized: false,
+
     dictionaries: {},
+    listeners: [],
+
+    /* ---------- Saved Language ---------- */
 
     getSavedLanguage() {
-      const settings = STORAGE.getSettings() || {};
+      const settings = STORAGE.getSettings();
 
-      const saved =
-        settings.language ||
+      const defaultLanguage =
+        window.SYNTRA_CONFIG?.settings?.defaultLanguage ||
         window.SYNTRA_CONFIG?.language ||
         "ar";
 
+      const saved =
+        settings?.language || defaultLanguage;
+
       return LANGUAGES[saved] ? saved : "ar";
     },
+
+    /* ---------- Dictionary Registration ---------- */
 
     register(language, dictionary) {
       if (!LANGUAGES[language]) {
@@ -62,21 +81,47 @@
 
       this.dictionaries[language] = dictionary;
 
+      if (language === this.currentLanguage) {
+        this.updateTranslatedElements();
+      }
+
       return true;
     },
 
+    /* ---------- Translation Lookup ---------- */
+
     translate(key, fallback = "") {
+      if (typeof key !== "string" || !key.trim()) {
+        return fallback;
+      }
+
       const dictionary =
         this.dictionaries[this.currentLanguage] || {};
 
       const value = key
         .split(".")
         .reduce((object, part) => {
-          return object?.[part];
+          if (
+            object &&
+            typeof object === "object"
+          ) {
+            return object[part];
+          }
+
+          return undefined;
         }, dictionary);
 
-      return value ?? fallback ?? key;
+      if (
+        typeof value === "string" ||
+        typeof value === "number"
+      ) {
+        return String(value);
+      }
+
+      return fallback || key;
     },
+
+    /* ---------- Apply Language ---------- */
 
     apply(language) {
       const selected = LANGUAGES[language];
@@ -85,43 +130,62 @@
 
       this.currentLanguage = language;
 
-      document.documentElement.lang = language;
-      document.documentElement.dir = selected.direction;
+      const root = document.documentElement;
 
-      document.documentElement.dataset.language = language;
+      root.lang = language;
+      root.dir = selected.direction;
+
+      root.dataset.language = language;
 
       this.updateLanguageControls();
-
       this.updateTranslatedElements();
 
       return true;
     },
 
-    save(language) {
-      const settings = STORAGE.getSettings() || {};
+    /* ---------- Save Language ---------- */
 
-      STORAGE.saveSettings({
+    save(language) {
+      if (!LANGUAGES[language]) return false;
+
+      const settings = STORAGE.getSettings();
+
+      return STORAGE.saveSettings({
         ...settings,
         language
       });
     },
 
+    /* ---------- Change Language ---------- */
+
     setLanguage(language) {
-      if (!this.apply(language)) return false;
+      if (!LANGUAGES[language]) {
+        return false;
+      }
 
-      this.save(language);
+      if (language === this.currentLanguage) {
+        this.updateLanguageControls();
+        return true;
+      }
 
-      window.dispatchEvent(
-        new CustomEvent("syntra:languagechange", {
-          detail: {
-            language,
-            direction: LANGUAGES[language].direction
-          }
-        })
-      );
+      if (!this.save(language)) {
+        console.error(
+          "SYNTRA Language: Could not save language."
+        );
+
+        return false;
+      }
+
+      if (!this.apply(language)) {
+        return false;
+      }
+
+      this.emitChange();
 
       return true;
     },
+
+    /* ---------- Language Controls ---------- */
 
     updateLanguageControls() {
       document.querySelectorAll(
@@ -131,22 +195,65 @@
       });
     },
 
-    updateTranslatedElements() {
-      document.querySelectorAll(
+    /* ---------- Text Translation ---------- */
+
+    updateTranslatedElements(root = document) {
+      root.querySelectorAll?.(
         "[data-i18n]"
       ).forEach(element => {
         const key = element.dataset.i18n;
 
-        const translated = this.translate(key, null);
+        const translated = this.translate(key, "");
 
-        if (translated !== null) {
+        if (translated !== "") {
           element.textContent = translated;
         }
       });
+
+      this.updateTranslatedAttributes(root);
     },
 
+    /* ---------- Attribute Translation ---------- */
+
+    updateTranslatedAttributes(root = document) {
+      Object.entries(ATTRIBUTE_MAP).forEach(
+        ([dataAttribute, htmlAttribute]) => {
+          root.querySelectorAll?.(
+            `[${dataAttribute}]`
+          ).forEach(element => {
+            const key =
+              element.getAttribute(dataAttribute);
+
+            const translated =
+              this.translate(key, "");
+
+            if (translated !== "") {
+              element.setAttribute(
+                htmlAttribute,
+                translated
+              );
+            }
+          });
+        }
+      );
+    },
+
+    /* ---------- Event Helpers ---------- */
+
+    addListener(target, event, handler) {
+      target.addEventListener(event, handler);
+
+      this.listeners.push({
+        target,
+        event,
+        handler
+      });
+    },
+
+    /* ---------- Bind Events ---------- */
+
     bindEvents() {
-      document.addEventListener("change", event => {
+      const changeHandler = event => {
         const selector = event.target.closest(
           "[data-language-select]"
         );
@@ -154,8 +261,45 @@
         if (!selector) return;
 
         this.setLanguage(selector.value);
-      });
+      };
+
+      this.addListener(
+        document,
+        "change",
+        changeHandler
+      );
     },
+
+    /* ---------- Language Change Event ---------- */
+
+    emitChange() {
+      window.dispatchEvent(
+        new CustomEvent("syntra:languagechange", {
+          detail: {
+            language: this.currentLanguage,
+            direction:
+              LANGUAGES[this.currentLanguage].direction,
+            timestamp: Date.now()
+          }
+        })
+      );
+    },
+
+    /* ---------- Cleanup ---------- */
+
+    destroy() {
+      this.listeners.forEach(listener => {
+        listener.target.removeEventListener(
+          listener.event,
+          listener.handler
+        );
+      });
+
+      this.listeners = [];
+      this.initialized = false;
+    },
+
+    /* ---------- Initialization ---------- */
 
     init() {
       if (this.initialized) return;
@@ -168,7 +312,7 @@
       this.bindEvents();
 
       console.log(
-        "SYNTRA: Language engine initialized."
+        "SYNTRA: Advanced Language Engine initialized."
       );
     }
   };
