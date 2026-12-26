@@ -1,7 +1,7 @@
 
 /* =========================================
    SYNTRA - Learning Progress Engine
-   Version: 1.0.0
+   Version: 2.0.0
    ========================================= */
 
 (() => {
@@ -17,16 +17,10 @@
   const ProgressEngine = {
     initialized: false,
 
+    /* ---------- Data ---------- */
+
     getData() {
-      return STORAGE.getProgress() || {
-        completedLessons: [],
-        completedUnits: [],
-        completedFields: [],
-        currentField: null,
-        currentLesson: null,
-        assessments: [],
-        achievements: []
-      };
+      return STORAGE.getProgress();
     },
 
     getStats() {
@@ -40,6 +34,8 @@
         achievements: data.achievements.length
       };
     },
+
+    /* ---------- Calculations ---------- */
 
     calculateProgress(total, completed) {
       const safeTotal = Math.max(0, Number(total) || 0);
@@ -57,73 +53,112 @@
     },
 
     getFieldProgress(fieldId, totalLessons) {
+      if (typeof fieldId !== "string" || !fieldId) {
+        return {
+          completed: 0,
+          total: Math.max(0, Number(totalLessons) || 0),
+          percentage: 0
+        };
+      }
+
       const data = this.getData();
 
       const completed = data.completedLessons.filter(
-        lesson => {
-          return (
-            typeof lesson === "object" &&
-            lesson.fieldId === fieldId
-          );
-        }
+        lesson => lesson.fieldId === fieldId
       ).length;
+
+      const total = Math.max(
+        0,
+        Number(totalLessons) || 0
+      );
 
       return {
         completed,
-        total: totalLessons,
+        total,
         percentage: this.calculateProgress(
-          totalLessons,
+          total,
           completed
         )
       };
     },
 
+    getOverallProgress(totalLessons) {
+      const data = this.getData();
+
+      return this.calculateProgress(
+        totalLessons,
+        data.completedLessons.length
+      );
+    },
+
+    /* ---------- Lesson Completion ---------- */
+
     completeLesson(lessonId, fieldId = null) {
-      if (!lessonId) return false;
+      if (
+        typeof lessonId !== "string" ||
+        !lessonId.trim()
+      ) {
+        return false;
+      }
 
       const data = this.getData();
 
-      const alreadyCompleted = data.completedLessons.some(
-        lesson => {
-          return typeof lesson === "object"
-            ? lesson.id === lessonId
-            : lesson === lessonId;
-        }
+      const existing = data.completedLessons.find(
+        lesson => lesson.id === lessonId
       );
 
-      if (alreadyCompleted) return false;
+      if (existing) {
+        if (!existing.fieldId && fieldId) {
+          const updatedLessons = data.completedLessons.map(
+            lesson =>
+              lesson.id === lessonId
+                ? { ...lesson, fieldId }
+                : lesson
+          );
 
-      STORAGE.completeLesson(lessonId);
+          const saved = STORAGE.saveProgress({
+            ...data,
+            completedLessons: updatedLessons
+          });
 
-      if (fieldId) {
-        const updated = this.getData();
-
-        const lessons = updated.completedLessons.map(
-          lesson => {
-            if (lesson === lessonId) {
-              return {
-                id: lessonId,
-                fieldId
-              };
-            }
-
-            return lesson;
+          if (saved) {
+            this.emitUpdate("lesson", {
+              id: lessonId,
+              fieldId,
+              migrated: true
+            });
           }
-        );
 
-        STORAGE.saveProgress({
-          ...updated,
-          completedLessons: lessons
-        });
+          return saved;
+        }
+
+        return false;
       }
 
-      this.emitUpdate("lesson", lessonId);
+      const saved = STORAGE.completeLesson(
+        lessonId,
+        fieldId
+      );
+
+      if (!saved) return false;
+
+      this.emitUpdate("lesson", {
+        id: lessonId,
+        fieldId
+      });
 
       return true;
     },
 
+    /* ---------- Unit Completion ---------- */
+
     completeUnit(unitId) {
-      if (!unitId) return false;
+      if (
+        typeof unitId !== "string" ||
+        !unitId.trim()
+      ) {
+        return false;
+      }
 
       const data = this.getData();
 
@@ -131,7 +166,7 @@
         return false;
       }
 
-      STORAGE.saveProgress({
+      const saved = STORAGE.saveProgress({
         ...data,
         completedUnits: [
           ...data.completedUnits,
@@ -139,13 +174,22 @@
         ]
       });
 
+      if (!saved) return false;
+
       this.emitUpdate("unit", unitId);
 
       return true;
     },
 
+    /* ---------- Field Completion ---------- */
+
     completeField(fieldId) {
-      if (!fieldId) return false;
+      if (
+        typeof fieldId !== "string" ||
+        !fieldId.trim()
+      ) {
+        return false;
+      }
 
       const data = this.getData();
 
@@ -153,7 +197,7 @@
         return false;
       }
 
-      STORAGE.saveProgress({
+      const saved = STORAGE.saveProgress({
         ...data,
         completedFields: [
           ...data.completedFields,
@@ -161,25 +205,115 @@
         ]
       });
 
+      if (!saved) return false;
+
       this.emitUpdate("field", fieldId);
 
       return true;
     },
 
+    /* ---------- Current Learning Position ---------- */
+
     setCurrentPosition(fieldId, lessonId) {
       const data = this.getData();
 
-      STORAGE.saveProgress({
+      const normalizedField =
+        typeof fieldId === "string" && fieldId.trim()
+          ? fieldId
+          : null;
+
+      const normalizedLesson =
+        typeof lessonId === "string" && lessonId.trim()
+          ? lessonId
+          : null;
+
+      const saved = STORAGE.saveProgress({
         ...data,
-        currentField: fieldId || null,
-        currentLesson: lessonId || null
+        currentField: normalizedField,
+        currentLesson: normalizedLesson
       });
 
+      if (!saved) return false;
+
       this.emitUpdate("position", {
-        fieldId,
-        lessonId
+        fieldId: normalizedField,
+        lessonId: normalizedLesson
       });
+
+      return true;
     },
+
+    /* ---------- Assessment ---------- */
+
+    saveAssessment(assessment) {
+      if (
+        !assessment ||
+        typeof assessment !== "object" ||
+        Array.isArray(assessment)
+      ) {
+        return false;
+      }
+
+      const saved = STORAGE.saveAssessment(assessment);
+
+      if (!saved) return false;
+
+      this.emitUpdate("assessment", assessment);
+
+      return true;
+    },
+
+    /* ---------- Achievements ---------- */
+
+    addAchievement(achievement) {
+      if (
+        !achievement ||
+        (
+          typeof achievement !== "string" &&
+          (
+            typeof achievement !== "object" ||
+            achievement === null ||
+            Array.isArray(achievement)
+          )
+        )
+      ) {
+        return false;
+      }
+
+      const data = this.getData();
+
+      const achievementId =
+        typeof achievement === "string"
+          ? achievement
+          : achievement.id;
+
+      if (
+        achievementId &&
+        data.achievements.some(item =>
+          typeof item === "string"
+            ? item === achievementId
+            : item.id === achievementId
+        )
+      ) {
+        return false;
+      }
+
+      const saved = STORAGE.saveProgress({
+        ...data,
+        achievements: [
+          ...data.achievements,
+          achievement
+        ]
+      });
+
+      if (!saved) return false;
+
+      this.emitUpdate("achievement", achievement);
+
+      return true;
+    },
+
+    /* ---------- Update Events ---------- */
 
     emitUpdate(type, item) {
       window.dispatchEvent(
@@ -187,11 +321,14 @@
           detail: {
             type,
             item,
-            stats: this.getStats()
+            stats: this.getStats(),
+            timestamp: Date.now()
           }
         })
       );
     },
+
+    /* ---------- Initialization ---------- */
 
     init() {
       if (this.initialized) return;
