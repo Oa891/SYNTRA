@@ -1,7 +1,7 @@
 
 /* =========================================
-   SYNTRA - Dashboard Engine
-   Version: 1.0.0
+   SYNTRA - Advanced Dashboard Engine
+   Version: 2.0.0
    ========================================= */
 
 (() => {
@@ -20,33 +20,120 @@
 
   const DashboardEngine = {
     initialized: false,
+    listeners: [],
+
+    /* ---------- Progress Data ---------- */
 
     getProgressData() {
-      return STORAGE.getProgress() || {};
+      return STORAGE.getProgress();
     },
+
+    /* ---------- Basic Calculations ---------- */
+
+    calculatePercentage(total, completed) {
+      const safeTotal = Math.max(0, Number(total) || 0);
+      const safeCompleted = Math.max(
+        0,
+        Number(completed) || 0
+      );
+
+      if (safeTotal === 0) return 0;
+
+      return Math.min(
+        100,
+        Math.round((safeCompleted / safeTotal) * 100)
+      );
+    },
+
+    /* ---------- Field Information ---------- */
+
+    getField(fieldId) {
+      if (!fieldId || !Array.isArray(CONFIG.fields)) {
+        return null;
+      }
+
+      return CONFIG.fields.find(
+        field => field.id === fieldId
+      ) || null;
+    },
+
+    getFieldName(fieldId) {
+      const field = this.getField(fieldId);
+
+      return field
+        ? field.title || field.name
+        : "غير محدد";
+    },
+
+    getFieldDetails(fieldId) {
+      const field = this.getField(fieldId);
+
+      if (!field) return null;
+
+      return {
+        id: field.id,
+        name: field.name,
+        title: field.title,
+        englishName: field.englishName,
+        abbreviation: field.abbreviation,
+        icon: field.icon,
+        color: field.color,
+        url: field.url
+      };
+    },
+
+    /* ---------- Field Progress ---------- */
+
+    getAllFieldsProgress() {
+      const fields = Array.isArray(CONFIG.fields)
+        ? CONFIG.fields
+        : [];
+
+      const data = this.getProgressData();
+
+      return fields.map(field => {
+        const lessons = data.completedLessons.filter(
+          lesson => lesson.fieldId === field.id
+        );
+
+        const totalLessons =
+          Number(field.totalLessons) || 0;
+
+        return {
+          ...this.getFieldDetails(field.id),
+
+          completedLessons: lessons.length,
+
+          totalLessons,
+
+          percentage: totalLessons > 0
+            ? this.calculatePercentage(
+                totalLessons,
+                lessons.length
+              )
+            : 0,
+
+          isCompleted: data.completedFields.includes(
+            field.id
+          ),
+
+          hasStarted:
+            lessons.length > 0 ||
+            data.currentField === field.id
+        };
+      });
+    },
+
+    /* ---------- Overview ---------- */
 
     getOverview() {
       const data = this.getProgressData();
 
-      const lessons = Array.isArray(data.completedLessons)
-        ? data.completedLessons
-        : [];
-
-      const units = Array.isArray(data.completedUnits)
-        ? data.completedUnits
-        : [];
-
-      const fields = Array.isArray(data.completedFields)
-        ? data.completedFields
-        : [];
-
-      const assessments = Array.isArray(data.assessments)
-        ? data.assessments
-        : [];
-
-      const achievements = Array.isArray(data.achievements)
-        ? data.achievements
-        : [];
+      const lessons = data.completedLessons;
+      const units = data.completedUnits;
+      const fields = data.completedFields;
+      const assessments = data.assessments;
+      const achievements = data.achievements;
 
       const totalFields = Array.isArray(CONFIG.fields)
         ? CONFIG.fields.length
@@ -54,79 +141,192 @@
 
       return {
         completedLessons: lessons.length,
+
         completedUnits: units.length,
+
         completedFields: fields.length,
+
         totalFields,
 
-        assessments: assessments.length,
-        achievements: achievements.length,
-
-        fieldProgress: this.calculateFieldCompletion(
+        fieldCompletion: this.calculatePercentage(
           totalFields,
           fields.length
         ),
 
-        currentField: data.currentField || null,
-        currentLesson: data.currentLesson || null,
+        assessments: assessments.length,
 
-        recentAssessments: assessments.slice(-5).reverse()
+        achievements: achievements.length,
+
+        currentField: data.currentField,
+
+        currentLesson: data.currentLesson,
+
+        recentAssessments: assessments
+          .slice()
+          .reverse()
+          .slice(0, 5)
       };
     },
 
-    calculateFieldCompletion(total, completed) {
-      if (!total) return 0;
+    /* ---------- Current Learning ---------- */
 
-      return Math.min(
-        100,
-        Math.round((completed / total) * 100)
+    getCurrentLearning() {
+      const data = this.getProgressData();
+
+      const field = this.getField(data.currentField);
+
+      const currentLesson = data.completedLessons.find(
+        lesson => lesson.id === data.currentLesson
       );
-    },
-
-    getFieldName(fieldId) {
-      const field = CONFIG.fields.find(
-        item => item.id === fieldId
-      );
-
-      return field ? field.title : "غير محدد";
-    },
-
-    getDashboardData() {
-      const overview = this.getOverview();
 
       return {
-        overview,
+        fieldId: data.currentField,
 
-        currentLearning: {
-          fieldId: overview.currentField,
-          fieldName: overview.currentField
-            ? this.getFieldName(overview.currentField)
-            : "لم يتم اختيار مجال بعد",
+        fieldName: field
+          ? field.title || field.name
+          : "لم يتم اختيار مجال بعد",
 
-          lessonId: overview.currentLesson
-        },
+        fieldColor: field
+          ? field.color
+          : null,
 
-        activity: {
-          assessments: overview.recentAssessments,
-          achievements: overview.achievements
-        }
+        fieldUrl: field
+          ? field.url
+          : null,
+
+        lessonId: data.currentLesson,
+
+        lessonCompleted: Boolean(currentLesson)
       };
     },
 
+    /* ---------- Activity ---------- */
+
+    getRecentActivity(limit = 10) {
+      const data = this.getProgressData();
+
+      const activities = [];
+
+      data.completedLessons.forEach(lesson => {
+        activities.push({
+          type: "lesson",
+          id: lesson.id,
+          fieldId: lesson.fieldId,
+          date: lesson.completedAt || null
+        });
+      });
+
+      data.assessments.forEach(assessment => {
+        activities.push({
+          type: "assessment",
+          id: assessment.id || null,
+          title: assessment.title || "اختبار",
+          score: assessment.score ?? null,
+          date: assessment.savedAt || null
+        });
+      });
+
+      data.achievements.forEach(achievement => {
+        activities.push({
+          type: "achievement",
+          id: typeof achievement === "string"
+            ? achievement
+            : achievement.id || null,
+          title: typeof achievement === "string"
+            ? achievement
+            : achievement.title || "إنجاز",
+          date: typeof achievement === "object"
+            ? achievement.date || null
+            : null
+        });
+      });
+
+      return activities
+        .sort((a, b) => {
+          const dateA = a.date
+            ? new Date(a.date).getTime()
+            : 0;
+
+          const dateB = b.date
+            ? new Date(b.date).getTime()
+            : 0;
+
+          return dateB - dateA;
+        })
+        .slice(0, Math.max(0, Number(limit) || 0));
+    },
+
+    /* ---------- Dashboard Data ---------- */
+
+    getDashboardData() {
+      return {
+        overview: this.getOverview(),
+
+        currentLearning: this.getCurrentLearning(),
+
+        fields: this.getAllFieldsProgress(),
+
+        activity: {
+          recent: this.getRecentActivity(10),
+
+          assessments: this.getProgressData()
+            .assessments
+            .slice()
+            .reverse()
+            .slice(0, 5),
+
+          achievements: this.getProgressData()
+            .achievements
+            .slice()
+            .reverse()
+        },
+
+        generatedAt: new Date().toISOString()
+      };
+    },
+
+    /* ---------- Event Subscription ---------- */
+
     subscribe() {
+      if (this.listeners.length > 0) return;
+
+      const handleUpdate = () => {
+        this.emitUpdate();
+      };
+
       window.addEventListener(
         "syntra:progresschange",
-        () => {
-          this.emitUpdate();
-        }
+        handleUpdate
       );
 
       window.addEventListener(
         "syntra:assessmentchange",
-        () => {
-          this.emitUpdate();
-        }
+        handleUpdate
       );
+
+      this.listeners.push({
+        event: "syntra:progresschange",
+        handler: handleUpdate
+      });
+
+      this.listeners.push({
+        event: "syntra:assessmentchange",
+        handler: handleUpdate
+      });
     },
+
+    unsubscribe() {
+      this.listeners.forEach(listener => {
+        window.removeEventListener(
+          listener.event,
+          listener.handler
+        );
+      });
+
+      this.listeners = [];
+    },
+
+    /* ---------- Update Event ---------- */
 
     emitUpdate() {
       window.dispatchEvent(
@@ -136,15 +336,23 @@
       );
     },
 
+    /* ---------- Initialization ---------- */
+
     init() {
       if (this.initialized) return;
 
       this.initialized = true;
+
       this.subscribe();
 
       console.log(
-        "SYNTRA: Dashboard engine initialized."
+        "SYNTRA: Advanced Dashboard initialized."
       );
+    },
+
+    destroy() {
+      this.unsubscribe();
+      this.initialized = false;
     }
   };
 
