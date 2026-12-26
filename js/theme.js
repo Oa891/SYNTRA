@@ -1,7 +1,7 @@
 
 /* =========================================
-   SYNTRA - Theme Management Engine
-   Version: 1.0.0
+   SYNTRA - Advanced Theme Engine
+   Version: 2.0.0
    ========================================= */
 
 (() => {
@@ -10,7 +10,9 @@
   const STORAGE = window.SYNTRA_STORAGE;
 
   if (!STORAGE) {
-    console.error("SYNTRA Theme: Storage is missing.");
+    console.error(
+      "SYNTRA Theme: Storage is missing."
+    );
     return;
   }
 
@@ -19,28 +21,39 @@
   const ThemeEngine = {
     currentTheme: "dark",
     initialized: false,
+    listeners: [],
+
+    /* ---------- Get Saved Theme ---------- */
 
     getSavedTheme() {
-      const settings = STORAGE.getSettings() || {};
+      const settings = STORAGE.getSettings();
 
-      const savedTheme =
-        settings.theme ||
+      const defaultTheme =
         window.SYNTRA_CONFIG?.settings?.defaultTheme ||
         "dark";
+
+      const savedTheme =
+        settings?.theme || defaultTheme;
 
       return THEMES.includes(savedTheme)
         ? savedTheme
         : "dark";
     },
 
-    saveTheme(theme) {
-      const settings = STORAGE.getSettings() || {};
+    /* ---------- Save Theme ---------- */
 
-      STORAGE.saveSettings({
+    saveTheme(theme) {
+      if (!THEMES.includes(theme)) return false;
+
+      const settings = STORAGE.getSettings();
+
+      return STORAGE.saveSettings({
         ...settings,
         theme
       });
     },
+
+    /* ---------- Apply Theme ---------- */
 
     apply(theme) {
       if (!THEMES.includes(theme)) {
@@ -54,9 +67,11 @@
 
       this.currentTheme = theme;
 
-      document.documentElement.dataset.theme = theme;
+      const root = document.documentElement;
 
-      document.documentElement.style.colorScheme =
+      root.dataset.theme = theme;
+
+      root.style.colorScheme =
         theme === "dark" ? "dark" : "light";
 
       this.updateThemeControls();
@@ -64,21 +79,36 @@
       return true;
     },
 
+    /* ---------- Change Theme ---------- */
+
     setTheme(theme) {
-      if (!this.apply(theme)) return false;
+      if (!THEMES.includes(theme)) {
+        return false;
+      }
 
-      this.saveTheme(theme);
+      if (theme === this.currentTheme) {
+        this.updateThemeControls();
+        return true;
+      }
 
-      window.dispatchEvent(
-        new CustomEvent("syntra:themechange", {
-          detail: {
-            theme
-          }
-        })
-      );
+      if (!this.saveTheme(theme)) {
+        console.error(
+          "SYNTRA Theme: Could not save theme."
+        );
+
+        return false;
+      }
+
+      if (!this.apply(theme)) {
+        return false;
+      }
+
+      this.emitChange();
 
       return true;
     },
+
+    /* ---------- Toggle ---------- */
 
     toggle() {
       const nextTheme =
@@ -88,6 +118,8 @@
 
       return this.setTheme(nextTheme);
     },
+
+    /* ---------- Controls ---------- */
 
     updateThemeControls() {
       const buttons = document.querySelectorAll(
@@ -117,18 +149,34 @@
       });
     },
 
+    /* ---------- Event Helpers ---------- */
+
+    addListener(target, event, handler) {
+      target.addEventListener(event, handler);
+
+      this.listeners.push({
+        target,
+        event,
+        handler
+      });
+    },
+
+    /* ---------- Bind Events ---------- */
+
     bindEvents() {
-      document.addEventListener("click", event => {
+      const clickHandler = event => {
         const button = event.target.closest(
           "[data-theme-toggle]"
         );
 
         if (!button) return;
 
-        this.toggle();
-      });
+        event.preventDefault();
 
-      document.addEventListener("change", event => {
+        this.toggle();
+      };
+
+      const changeHandler = event => {
         const selector = event.target.closest(
           "[data-theme-select]"
         );
@@ -136,8 +184,49 @@
         if (!selector) return;
 
         this.setTheme(selector.value);
-      });
+      };
+
+      this.addListener(
+        document,
+        "click",
+        clickHandler
+      );
+
+      this.addListener(
+        document,
+        "change",
+        changeHandler
+      );
     },
+
+    /* ---------- Change Event ---------- */
+
+    emitChange() {
+      window.dispatchEvent(
+        new CustomEvent("syntra:themechange", {
+          detail: {
+            theme: this.currentTheme,
+            timestamp: Date.now()
+          }
+        })
+      );
+    },
+
+    /* ---------- Cleanup ---------- */
+
+    destroy() {
+      this.listeners.forEach(listener => {
+        listener.target.removeEventListener(
+          listener.event,
+          listener.handler
+        );
+      });
+
+      this.listeners = [];
+      this.initialized = false;
+    },
+
+    /* ---------- Initialization ---------- */
 
     init() {
       if (this.initialized) return;
@@ -150,7 +239,7 @@
       this.bindEvents();
 
       console.log(
-        "SYNTRA: Theme engine initialized."
+        "SYNTRA: Advanced Theme Engine initialized."
       );
     }
   };
